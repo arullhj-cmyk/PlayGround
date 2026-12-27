@@ -3,7 +3,7 @@
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const initial = {
     cash: 1250, rep: 12, sold: 0, stock: 24, level: 1, logo: 'CH', color: '#b6ee54', brand: 'Cubehaus',
-    hired: [], awards: [], day: 1, lastEvent: 0, eventWins: 0, log: [],
+    hired: [], awards: [], day: 1, lastEvent: 0, eventWins: 0, log: [], lastSeen: Date.now(),
     upgrades: [false, false, false, false],
   };
   let state;
@@ -40,6 +40,23 @@
   let tickCount = 0;
   let toastTimer;
 
+  // Add earnings while the workshop is closed, capped to 8 hours.
+  if (state.lastSeen) {
+    const elapsedSeconds = Math.min(28800, Math.max(0, (Date.now() - Number(state.lastSeen)) / 1000));
+    if (elapsedSeconds > 10 && state.stock > 0) {
+      const offlineUnits = Math.min(state.stock, saleRate() * elapsedSeconds);
+      state.stock -= offlineUnits;
+      state.sold += offlineUnits;
+      const offlineCash = offlineUnits * price();
+      state.cash += offlineCash;
+      if (offlineCash >= 1) {
+        logActivity(`Offline sales earned ${money(offlineCash)}`, '↗');
+        setTimeout(() => notify(`Welcome back — your workshop earned ${money(offlineCash)} while away.`), 350);
+      }
+    }
+  }
+  state.lastSeen = Date.now();
+
   function save() {
     localStorage.setItem('cubehaus-save', JSON.stringify(state));
   }
@@ -74,8 +91,10 @@
   function renderUpgrades() {
     $('#upgrade-list').innerHTML = upgrades.map((u, i) => {
       const unlocked = !!state.upgrades[i];
-      const canBuy = state.cash >= u.cost && !unlocked && i === state.upgrades.findIndex(v => !v);
-      return `<div class="upgrade-item ${unlocked ? 'unlocked' : ''}"><div class="upgrade-icon">${u.icon}</div><div class="upgrade-info"><strong>${u.name}${unlocked ? ' ✓' : ''}</strong><span>${unlocked ? 'Researched · ' + u.effect : u.desc}</span></div><button class="upgrade-cost" data-upgrade="${i}" ${unlocked || i !== state.upgrades.findIndex(v => !v) || !canBuy ? 'disabled' : ''}>${unlocked ? 'DONE' : money(u.cost)}</button></div>`;
+      const next = i === state.upgrades.findIndex(v => !v);
+      const canBuy = state.cash >= u.cost && !unlocked && next;
+      const label = unlocked ? 'DONE' : next ? (canBuy ? 'UPGRADE · ' + money(u.cost) : 'NEED · ' + money(u.cost)) : 'LOCKED';
+      return `<div class="upgrade-item ${unlocked ? 'unlocked' : ''}"><div class="upgrade-icon">${u.icon}</div><div class="upgrade-info"><strong>${u.name}${unlocked ? ' ✓' : ''}</strong><span>${unlocked ? 'Researched · ' + u.effect : u.desc}</span></div><button class="upgrade-cost" data-upgrade="${i}" ${unlocked || !next || !canBuy ? 'disabled' : ''}>${label}</button></div>`;
     }).join('');
     $$('.upgrade-cost').forEach(btn => btn.addEventListener('click', () => buyUpgrade(Number(btn.dataset.upgrade))));
   }
@@ -235,6 +254,7 @@
   });
   setInterval(() => {
     tickCount++;
+    state.lastSeen = Date.now();
     if (state.stock > 0) {
       const sold = Math.min(state.stock, saleRate());
       state.stock = Math.max(0, state.stock - sold);
